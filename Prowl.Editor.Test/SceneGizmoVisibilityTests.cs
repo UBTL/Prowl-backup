@@ -1,0 +1,122 @@
+using System;
+using System.Text.Json.Nodes;
+
+using Prowl.Editor.Core;
+using Prowl.Editor.GUI.Panels;
+using Prowl.Runtime;
+using Prowl.Runtime.Resources;
+
+using Xunit;
+
+namespace Prowl.Editor.Test;
+
+public sealed class SceneGizmoProbe : Component
+{
+    public int Draws;
+    public int SelectedDraws;
+
+    public override void DrawGizmos() => Draws++;
+
+    public override void DrawGizmosSelected() => SelectedDraws++;
+}
+
+public class SceneGizmoVisibilityTests : IDisposable
+{
+    private readonly bool _wasEditor = Application.IsEditor;
+    private readonly bool _wasPlaying = Application.IsPlaying;
+
+    public SceneGizmoVisibilityTests()
+    {
+        Application.IsEditor = true;
+        Application.IsPlaying = false;
+        Selection.Clear();
+        Scene edited = Scene.CreateScene("Untitled", SceneMode.Edit);
+        edited.Activate();
+        Scene.Main = edited;
+    }
+
+    public void Dispose()
+    {
+        Selection.Clear();
+        Scene.Shutdown();
+        Application.IsPlaying = _wasPlaying;
+        Application.IsEditor = _wasEditor;
+    }
+
+    private static Scene CreateScene(out SceneGizmoProbe probe)
+    {
+        var scene = new Scene(SceneMode.Edit);
+        var go = new GameObject("Gizmo probe");
+        probe = go.AddComponent<SceneGizmoProbe>();
+        scene.Add(go);
+        scene.Activate();
+        return scene;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UpdatesDoNotGenerateGizmosAndVisibleViewsRequestThemInEitherMode(bool playing)
+    {
+        Application.IsPlaying = playing;
+        using Scene scene = CreateScene(out SceneGizmoProbe probe);
+        var editor = new EditorApplication();
+        editor.OnUpdate();
+        editor.BeginRender();
+        Assert.Equal(0, probe.Draws);
+
+        new SceneViewPanel().DrawSceneGizmos(editor, scene);
+        Assert.Equal(1, probe.Draws);
+    }
+
+    [Fact]
+    public void MultipleVisibleViewsShareOneComponentGizmoPassPerRenderedFrame()
+    {
+        using Scene scene = CreateScene(out SceneGizmoProbe probe);
+        Selection.Select(probe.GameObject);
+        var editor = new EditorApplication();
+        var first = new SceneViewPanel();
+        var second = new SceneViewPanel();
+
+        editor.BeginRender();
+        first.DrawSceneGizmos(editor, scene);
+        second.DrawSceneGizmos(editor, scene);
+        Assert.Equal(1, probe.Draws);
+        Assert.Equal(1, probe.SelectedDraws);
+
+        editor.BeginRender();
+        second.DrawSceneGizmos(editor, scene);
+        Assert.Equal(2, probe.Draws);
+        Assert.Equal(2, probe.SelectedDraws);
+    }
+
+    [Fact]
+    public void DisabledGizmosDoNotConsumeThePassForAnotherVisibleView()
+    {
+        using Scene scene = CreateScene(out SceneGizmoProbe probe);
+        var editor = new EditorApplication();
+        var disabled = new SceneViewPanel();
+        disabled.RestoreState(new JsonObject { ["gizmos"] = false });
+
+        editor.BeginRender();
+        disabled.DrawSceneGizmos(editor, scene);
+        Assert.Equal(0, probe.Draws);
+        new SceneViewPanel().DrawSceneGizmos(editor, scene);
+        Assert.Equal(1, probe.Draws);
+    }
+
+    [Fact]
+    public void FramesWithoutADrawingSceneViewDoNotGenerateGizmos()
+    {
+        using Scene scene = CreateScene(out SceneGizmoProbe probe);
+        var editor = new EditorApplication();
+        editor.BeginRender();
+        new SceneViewPanel().DrawSceneGizmos(editor, scene);
+        Assert.Equal(1, probe.Draws);
+
+        editor.OnUpdate();
+        editor.BeginRender();
+        editor.OnUpdate();
+        Assert.Equal(1, probe.Draws);
+    }
+}

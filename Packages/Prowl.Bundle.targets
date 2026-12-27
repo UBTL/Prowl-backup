@@ -1,0 +1,42 @@
+<Project>
+
+  <!-- Puts the default packages beside the editor, so a new project restores with no network. -->
+  <PropertyGroup>
+    <ProwlVerifyArgs>--editor</ProwlVerifyArgs>
+    <!-- Verify compiles every package as the editor would, and keeps the dlls for the bundle. -->
+    <ProwlEmitPackageAssemblies>true</ProwlEmitPackageAssemblies>
+    <ProwlBundleArgs Condition="'$(ProwlRequireReleasedPackages)' == 'true'">--require-released</ProwlBundleArgs>
+  </PropertyGroup>
+
+  <Import Project="Prowl.Verify.targets" />
+
+  <!-- The editor's compiler runs these on scripts and packages, as an SDK build would. -->
+  <Target Name="ProwlShipFrameworkGenerators" BeforeTargets="AssignTargetPaths" DependsOnTargets="ProwlFrameworkGenerators">
+    <ItemGroup>
+      <None Include="@(ProwlFrameworkGenerator)" Link="Generators/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="ProwlPackageAssembliesDir" BeforeTargets="ProwlVerifyPackages">
+    <PropertyGroup>
+      <ProwlPackageAssembliesDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'packages'))</ProwlPackageAssembliesDir>
+    </PropertyGroup>
+    <!-- A verify from before dlls were kept is up to date, and left none. -->
+    <Delete Files="$(IntermediateOutputPath)packages.verified" Condition="!Exists('$(ProwlPackageAssembliesDir)')" />
+  </Target>
+
+  <!-- Bundling again is only needed when verify ran, or its arguments or output folder changed. -->
+  <Target Name="ProwlBundleStamp">
+    <WriteLinesToFile File="$(IntermediateOutputPath)packages.bundle.args" Lines="$(OutDir);$(ProwlBundleArgs)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target Name="ProwlBundlePackages" AfterTargets="Build" DependsOnTargets="ProwlPackageAssembliesDir;ProwlVerifyPackages;ProwlBundleStamp"
+          Inputs="$(IntermediateOutputPath)packages.verified;$(IntermediateOutputPath)packages.bundle.args" Outputs="$(OutDir)Packages/index.json">
+    <Exec Command="$(ProwlPkg) bundle --configuration $(Configuration) --repo &quot;$(ProwlRoot).&quot; --out &quot;$(OutDir)Packages&quot; --assemblies &quot;$(ProwlPackageAssembliesDir).&quot; $(ProwlBundleArgs)" StandardOutputImportance="High" />
+  </Target>
+
+  <Target Name="ProwlPublishPackages" AfterTargets="Publish" DependsOnTargets="ProwlPackageAssembliesDir">
+    <Exec Command="$(ProwlPkg) bundle --configuration $(Configuration) --repo &quot;$(ProwlRoot).&quot; --out &quot;$(PublishDir)Packages&quot; --assemblies &quot;$(ProwlPackageAssembliesDir).&quot; $(ProwlBundleArgs)" StandardOutputImportance="High" />
+  </Target>
+
+</Project>
